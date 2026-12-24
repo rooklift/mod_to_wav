@@ -2,11 +2,17 @@
 
 Converts Amiga-style MOD music files to WAV. (Not XM, S3M or IT.)
 
+## Building
+
+With [Go](https://go.dev/) installed, run this in the repo folder:
+
+```
+go build
+```
+
 ## Usage
 
 ```
-go install github.com/rooklift/mod_to_wav@latest
-
 mod_to_wav song.mod                  # Creates song.mod.wav
 mod_to_wav -o output.wav song.mod
 mod_to_wav *.mod
