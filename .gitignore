@@ -1,5 +1,6 @@
 
 *.txt
 *.mod
+!go.mod
 *.exe
 *.wav
