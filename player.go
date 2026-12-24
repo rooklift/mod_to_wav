@@ -95,19 +95,28 @@ type Voice struct {
 	// about to happen, the size of the jump goes in Residue, which is added to the output and fades
 	// to nothing in a millisecond or so.
 
-	Last			float64
 	Residue			float64
-	Jumped			bool
+	Jumped			bool				// Whether there's a jump on the next frame...
+	Expected		float64				// ...and if so, what the next frame would have been without it.
+	Last			float64
+}
+
+func (self *Voice) about_to_jump() {
+	if !self.Jumped {
+		self.Jumped = true
+		self.Expected = self.value()
+	}
 }
 
 func (self *Voice) Trigger(sample *Sample, start int) {
+
+	self.about_to_jump()
 
 	self.Sample = sample
 	self.Next = sample
 	self.Started = true
 	self.Position = float64(start)
 	self.Looping = false
-	self.Jumped = true
 
 	if sample == nil {
 		return
@@ -129,8 +138,11 @@ func (self *Voice) Trigger(sample *Sample, start int) {
 func (self *Voice) EnterLoop(overshoot float64) {
 
 	if self.Next == nil || !self.Next.Looped() {
+		if !self.Jumped {
+			self.Jumped = true
+			self.Expected = self.Last
+		}
 		self.Sample = nil
-		self.Jumped = true
 		return
 	}
 
@@ -143,6 +155,7 @@ func (self *Voice) EnterLoop(overshoot float64) {
 func (self *Voice) SetNext(sample *Sample) {
 	self.Next = sample
 	if self.Started && self.Sample == nil {
+		self.about_to_jump()
 		self.EnterLoop(0)
 	}
 }
@@ -195,7 +208,7 @@ func (self *Voice) NextFrame() float64 {
 	val := self.value()
 
 	if self.Jumped {
-		self.Residue += self.Last - val
+		self.Residue += self.Expected - val
 		self.Jumped = false
 	}
 
@@ -310,8 +323,8 @@ func (self *Channel) send_period(period int) {
 func (self *Channel) send_volume(volume int) {
 	volume = clamp(volume, 0, MAX_VOLUME)
 	if self.Voice.Volume != volume {
+		self.Voice.about_to_jump()
 		self.Voice.Volume = volume
-		self.Voice.Jumped = true
 	}
 }
 
@@ -636,7 +649,12 @@ func (self *Player) start_row(channel *Channel, note *Note) {
 		}
 	}
 
-	channel.send_volume(channel.Volume)
+	// A delayed note's volume has to wait until the note does, or there'll be a pop from the old note suddenly being
+	// at the wrong volume. (ProTracker didn't wait, but surely nobody wanted that.)
+
+	if extended != NOTE_DELAY || note.Period == 0 || note.ParameterRight() == 0 {
+		channel.send_volume(channel.Volume)
+	}
 
 	if !self.FromPC {
 		channel.Voice.SetNext(channel.Sample)
@@ -651,7 +669,9 @@ func (self *Player) do_tick(channel *Channel, tick int) {
 
 	if note.Effect == EXTENDED {
 		self.do_extended(channel, tick)
-		channel.send_volume(channel.Volume)
+		if note.ParameterLeft() != NOTE_DELAY || note.Period == 0 || tick >= note.ParameterRight() {
+			channel.send_volume(channel.Volume)
+		}
 		return
 	}
 

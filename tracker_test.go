@@ -435,3 +435,65 @@ func TestBadFiles(t *testing.T) {
 	}
 	generate_wav(modfile)
 }
+
+func TestDelayedNoteVolume(t *testing.T) {
+
+	// The old note must keep its own volume until the new one actually starts.
+
+	mod := new_test_mod(0)
+	mod.samples = []TestSample{{square_wave(640, 32), 0, 64, 0, 320}}
+	player := NewPlayer(load(t, mod))
+	channel := player.Channels[0]
+
+	player.start_row(channel, &Note{1, C2, SET_VOLUME, 16})
+	player.start_row(channel, &Note{1, C3, EXTENDED, 0xd2})
+
+	for tick, want := range []int{16, 16, 64, 64} {
+		if tick > 0 {
+			player.do_tick(channel, tick)
+		}
+		if channel.Voice.Volume != want {
+			t.Errorf("tick %v: got volume %v, expected %v", tick, channel.Voice.Volume, want)
+		}
+	}
+}
+
+func TestNoClicks(t *testing.T) {
+
+	// Whatever happens, the next frame should be what it would have been anyway.
+
+	sample := &Sample{Data: square_wave(640, 7), RepLength: 320}
+	sample.set_loop()
+
+	for name, interrupt := range map[string]func(*Channel){
+		"volume":		func(channel *Channel) { channel.send_volume(1) },
+		"new note":		func(channel *Channel) { channel.Voice.Trigger(sample, 100) },
+		"both":			func(channel *Channel) { channel.Voice.Trigger(sample, 100); channel.send_volume(1) },
+		"silence":		func(channel *Channel) { channel.Voice.Trigger(nil, 0) },
+	} {
+		for frames := 50; frames < 70; frames++ {
+
+			var outputs [2]float64
+
+			for n := range outputs {
+				channel := new(Channel)
+				channel.Voice.Trigger(sample, 0)
+				channel.send_period(C2)
+				channel.send_volume(64)
+				channel.Voice.Residue = 0
+				for i := 0; i < frames; i++ {
+					channel.Voice.NextFrame()
+				}
+				channel.Voice.Residue = 0
+				if n == 1 {
+					interrupt(channel)
+				}
+				outputs[n] = channel.Voice.NextFrame()
+			}
+
+			if math.Abs(outputs[0] - outputs[1]) > 1e-9 {
+				t.Errorf("%s: got %v, expected %v", name, outputs[1], outputs[0])
+			}
+		}
+	}
+}
